@@ -1,0 +1,106 @@
+#!/bin/sh
+# Maintainer check for v2: the shared engine is identical in both skills, and the embedded `prove` behaves.
+# Run: sh test.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+fast="$here/skills/build-something-fast-v2"; ask="$here/skills/build-something-ask-v2"
+fail=0
+ok()  { echo "ok   - $1"; }
+bad() { echo "FAIL - $1"; fail=1; }
+check() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
+
+# everything from "## Engine" to end of file must be byte-identical in both skills
+tailof() { sed -n '/^## Engine/,$p' "$1/SKILL.md"; }
+tailof "$fast" > "${TMPDIR:-/tmp}/bs-fast.$$"; tailof "$ask" > "${TMPDIR:-/tmp}/bs-ask.$$"
+check "shared engine identical in both skills" "[ -s '${TMPDIR:-/tmp}/bs-fast.$$' ] && cmp -s '${TMPDIR:-/tmp}/bs-fast.$$' '${TMPDIR:-/tmp}/bs-ask.$$'"
+rm -f "${TMPDIR:-/tmp}/bs-fast.$$" "${TMPDIR:-/tmp}/bs-ask.$$"
+check "each skill is a single file" "[ \"\$(ls '$fast' '$ask' | grep -c SKILL.md)\" = 2 ] && [ \"\$(ls '$fast' | wc -l | tr -d ' ')\" = 1 ]"
+check "adversary brief extractable" "sed -n '/^## Adversary brief/,/^## prove script/p' '$fast/SKILL.md' | grep -q 'Report every defect'"
+
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+cd "$t" && git init -q . && git config user.email t@example.invalid && git config user.name t
+awk '/^## prove script/{s=1;next} s&&/^```/{f++;next} s&&f==1' "$fast/SKILL.md" > prove
+check "prove extracts from SKILL.md" "sh -n prove && head -1 prove | grep -q '^#!/bin/sh'"
+mkdir -p app stories
+printf 'echo hi\n' > app/run.sh
+
+out=$(sh prove US-1 test -- 'sh app/run.sh'); rc=$?
+check "passing check exits 0" "[ $rc -eq 0 ]"
+check "evidence starts with COMMAND:" "[ \"\$(head -1 evidence/US-1/01-test.txt)\" = 'COMMAND: sh app/run.sh' ]"
+check "evidence ends with EXIT_CODE: 0" "[ \"\$(tail -1 evidence/US-1/01-test.txt)\" = 'EXIT_CODE: 0' ]"
+sh prove US-1 neg -- 'printf no-newline; exit 3' >/dev/null; rc=$?
+check "failing check returns its exit code" "[ $rc -eq 3 ]"
+check "EXIT_CODE stays on its own line" "[ \"\$(tail -1 evidence/US-1/02-neg.txt)\" = 'EXIT_CODE: 3' ]"
+PROVE_DIR=adversary sh prove US-1 attack -- 'true' >/dev/null
+check "PROVE_DIR redirects QA runs" "[ -f adversary/US-1/01-attack.txt ]"
+
+board() { printf '# Board\n| ID | Story | Inc | Status | Tries |\n|----|----|----|----|----|\n| US-1 | Skeleton | 1 | %s | 0 |\n' "$1" > BOARD.md; }
+story() { printf '### US-1 — Skeleton\nF: F1 · Files: app/run.sh\n%s\n' "$1" > stories/v1.md; }
+
+board done; story '- [x] 1.1 [e2e] prints hi → test_hi · evidence/US-1/01-test.txt'
+git add -A && git commit -qm "US-1: Skeleton"
+check "audit rejects a closed story with no mutation run" "! sh prove audit"
+sh prove US-1 mutate -- 'true' >/dev/null
+check "audit passes on an honest board" "sh prove audit"
+check "audit prints tier counts" "sh prove audit | grep -q 'done=1'"
+
+story '- [x] 1.1 prints hi'
+check "audit rejects a tick with no citation" "! sh prove audit"
+story '- [x] 1.1 prints hi → evidence/US-1/02-neg.txt'
+check "audit rejects evidence with a non-zero exit" "! sh prove audit"
+story '- [x] 1.1 prints hi → evidence/US-1/99-nope.txt'
+check "audit rejects missing evidence" "! sh prove audit"
+story '- [ ] 1.1 prints hi'
+check "audit rejects a closed story with unticked criteria" "! sh prove audit"
+story "$(printf -- '- [x] 1.1 prints hi → evidence/US-1/01-test.txt\n- [~] 1.2 looks tidy — judgment')"
+check "audit rejects done with a judgment-only criterion" "! sh prove audit"
+board done-self
+check "audit accepts done-self with a judgment-only criterion" "sh prove audit"
+board done; printf '### US-1 — Skeleton\nF: F1 · Files: app/other.sh\n- [x] 1.1 prints hi → evidence/US-1/01-test.txt\n' > stories/v1.md
+check "audit rejects a story whose commit holds none of its files" "! sh prove audit"
+board todo; story '- [ ] 1.1 prints hi'
+check "audit ignores open stories" "sh prove audit"
+
+# mutation: a gate that really checks the arithmetic kills the mutant; a vacuous one lets it survive
+cat > app/add.sh <<'X'
+a=$1
+b=$2
+echo $(( a + b ))
+X
+printf '### US-2 — Add\nF: F2 · Files: app/add.sh, app/test_add.sh\n- [ ] 2.1 [e2e] 2 3 → 5\n' > stories/v2.md
+printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
+out=$(sh prove mutants US-2); rc=$?
+check "mutation: real test kills the mutant" "[ $rc -eq 0 ] && echo '$out' | grep -q '1 tried, 1 killed, 0 survived'"
+printf 'sh add.sh 2 3 >/dev/null\n' > app/check.sh
+out=$(sh prove mutants US-2); rc=$?
+check "mutation: vacuous test lets it survive" "[ $rc -ne 0 ] && echo '$out' | grep -q 'SURVIVED app/add.sh:3'"
+printf 'app/add.sh | echo $(( a + b )) | equivalent for this test\n' > mutants.skip
+check "mutation: mutants.skip excludes a line" "sh prove mutants US-2 | grep -q '0 candidates'"
+rm mutants.skip; printf 'exit 1\n' > app/check.sh
+sh prove mutants US-2 >/dev/null; rc=$?
+check "mutation: refuses to run on a red gate" "[ $rc -eq 2 ]"
+printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
+
+# close: one command proves, ticks, updates board, commits
+printf '# Board\n| ID | Story | Inc | Status | Tries |\n|----|----|----|----|----|\n| US-1 | Skeleton | 1 | todo | 0 |\n| US-2 | Add | 1 | todo | 0 |\n' > BOARD.md
+check "close refuses when no test carries the criterion ID" "! sh prove close US-2"
+printf '# 2.1 adds\n[ "$(sh add.sh 2 3)" = 5 ]\n' > app/test_add.sh
+printf 'sh test_add.sh\n' > app/check.sh
+out=$(sh prove close US-2); rc=$?
+check "close succeeds on a real test" "[ $rc -eq 0 ] && echo '$out' | grep -q 'CLOSED US-2'"
+check "close ticked the criterion with evidence" "grep -q '^- \[x\] 2.1 .*evidence/US-2/.*-green.txt' stories/v2.md"
+check "close set the board row to proven" "grep -q '| US-2 | Add | 1 | proven | 0 |' BOARD.md"
+check "close committed the story" "git log --format=%s -1 | grep -q '^US-2: Add'"
+check "close left US-1 row alone" "grep -q '| US-1 | Skeleton | 1 | todo | 0 |' BOARD.md"
+sh prove status done US-2 >/dev/null
+check "status sets the tier" "grep -q '| US-2 | Add | 1 | done | 0 |' BOARD.md"
+check "audit passes after close + status" "sh prove audit"
+printf '### US-3 — Vacuous\nF: F3 · Files: app/sub.sh, app/test_sub.sh\n- [ ] 3.1 [e2e] 5 3 → 2\n' >> stories/v2.md
+printf '| US-3 | Vacuous | 1 | todo | 0 |\n' >> BOARD.md
+printf 'echo $(( $1 - $2 ))\n' > app/sub.sh; printf '# 3.1\nsh sub.sh 5 3 >/dev/null\n' > app/test_sub.sh
+printf 'sh test_add.sh && sh test_sub.sh\n' > app/check.sh
+check "close refuses when mutants survive" "! sh prove close US-3"
+check "refused close leaves the story unticked and todo" "grep -q '^- \[ \] 3.1' stories/v2.md && grep -q '| US-3 | Vacuous | 1 | todo | 0 |' BOARD.md"
+
+[ $fail -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+exit $fail

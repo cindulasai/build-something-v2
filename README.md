@@ -1,0 +1,142 @@
+# build-something v2
+
+Same promise as v1 — nothing is `done` until it is proven — with the proving moved
+from the model to scripts, and one spec that grows with the app instead of being
+rewritten for every enhancement.
+
+Works in **Claude Code** and **OpenAI Codex**, and in any agent that loads
+`SKILL.md` skills. Each skill is still **one file**.
+
+v1 lives in its own repository, [build-something](https://github.com/cindulasai/build-something),
+and is not changed by this one. The v2 skills have their own names
+(`build-something-fast-v2`, `build-something-ask-v2`), so both versions can be
+installed side by side and compared.
+
+## What changed from v1
+
+| | v1 | v2 |
+|---|---|---|
+| Spec files per build | 5 (`00-seed` … `04-ledger`) | 2 living files (`SPEC.md`, `BOARD.md`) + one small `stories/v<k>.md` per version |
+| Enhancing an existing build | new build folder, app copied, every spec rewritten | same folder; `SPEC.md` edited in place, new stories only |
+| Test plan | implied by each story | explicit table in `SPEC.md`: unit, end-to-end, hostile-input, scenario, property, performance |
+| "Are the tests real?" | Adversary subagent re-runs every story | mutation testing, built in, no model tokens |
+| Ticking, board updates, commits | written by the model | one command: `sh prove close US-n` |
+| Adversary subagent | once per story, plus re-checks | once per version, plus one narrow recheck |
+| Existing apps not built by the skill | not handled | adopted: a `SPEC.md` is written from what exists, then enhanced |
+| Design guidance | none | deep modules (Ousterhout): few modules, small interfaces, an interface map in `SPEC.md` |
+| Harness | Claude Code | Claude Code, Codex, and a plain-chat fallback |
+
+### The machine adversary
+
+Each skill embeds a POSIX shell script, `prove`, which the build extracts with
+one `awk` command — the model never retypes it. It needs nothing installed.
+
+- `sh prove <story> <label> -- '<command>'` runs a check and records the command,
+  full output and exit code under `evidence/`. Only the tail reaches the model.
+- `sh prove close <story>` runs the whole test gate, then **mutation testing**:
+  it flips operators and booleans in the story's code one line at a time and
+  re-runs the gate. A change the tests miss is reported as `SURVIVED`, and the
+  story stays open until a test catches it. On success it ticks the criteria
+  with their evidence, sets the board row, and commits the story.
+- `sh prove audit` checks every tick against its evidence file and exit code,
+  and every closed story against its mutation run and its own commit.
+
+The LLM Adversary still exists and still gates `done`. It now does only what a
+script cannot: checks that each test asserts the right thing, uses the product
+like a person, and makes a handful of hostile probes. It reports everything in
+one pass, and the follow-up is a recheck of those findings only.
+
+## Measured
+
+One run per arm on Claude Sonnet 5.5, same two requests: build a CLI tip
+calculator, then add a `--round-up` flag to it. Each request ran in a fresh
+headless session.
+
+| | v1 | v2 |
+|---|---|---|
+| New build — cost | $0.68 | $0.53 |
+| New build — output tokens | 30,829 | 21,607 |
+| New build — tokens processed (input + cache + output) | 940,000 | 746,000 |
+| Enhancement — cost | $0.62 | $0.34 |
+| Enhancement — output tokens | 26,114 | 9,510 |
+| Enhancement — tokens processed | 1,124,000 | 536,000 |
+| Enhancement lands in | a second build folder | the same build |
+| Tests in the final app | 29 + a smoke script | 94 |
+| Stories machine-verified | all | all, audit `ok` |
+
+Roughly 20% cheaper on a new build and 45–50% cheaper on an enhancement, with
+about three times the tests. These are single runs on one tiny app, so treat
+them as a direction, not a benchmark.
+
+Most of what remains is the harness re-reading the conversation on every step
+(about 650,000 of the 746,000 tokens in the v2 build). A skill cannot remove
+that; it can only take fewer steps, which is what `prove close` is for.
+
+## Install
+
+```bash
+git clone https://github.com/cindulasai/build-something-v2.git
+```
+
+**Claude Code**
+
+```bash
+mkdir -p ~/.claude/skills
+cp -r build-something-v2/skills/build-something-fast-v2 ~/.claude/skills/
+cp -r build-something-v2/skills/build-something-ask-v2  ~/.claude/skills/
+```
+
+Run `/build-something-fast-v2 <idea>` or `/build-something-ask-v2 <idea>`.
+
+**OpenAI Codex**
+
+```bash
+mkdir -p ~/.agents/skills
+cp -r build-something-v2/skills/build-something-fast-v2 ~/.agents/skills/
+cp -r build-something-v2/skills/build-something-ask-v2  ~/.agents/skills/
+```
+
+Mention `$build-something-fast-v2 <idea>` or `$build-something-ask-v2 <idea>`. For a
+separate Adversary agent, set `multi_agent = true` under `[features]` in
+`~/.codex/config.toml`. Without subagents the Adversary runs in the same
+thread and stories are labeled `done-self`, never `done`.
+
+## Use
+
+```text
+/build-something-fast-v2 build a CLI tip calculator that splits a bill among N people
+/build-something-fast-v2 add a --round-up flag to the tip calculator
+/build-something-ask-v2  make a tiny web dashboard that charts any CSV I drop into it
+```
+
+The second line is an enhancement: the skill finds the existing build, edits its
+`SPEC.md`, adds one story file, and re-runs every earlier test on the way.
+
+A build looks like this:
+
+```
+builds/<slug>/
+  SPEC.md        the product as it is now
+  BOARD.md       one row per story
+  stories/v1.md  acceptance criteria, one file per version
+  prove          evidence runner, mutation tester, story closer
+  evidence/      proof of every check — committed
+  app/           the product, its tests, and check.sh (runs every test layer)
+```
+
+## Limits
+
+- Tested on Claude Code with Sonnet 5.5 and Haiku 5.5. The Codex path is written
+  to the documented tool names but has not been run there yet.
+- `prove` is a POSIX shell script. On Windows it needs Git Bash or WSL.
+- Mutation testing is line-level and samples up to 12 changes per story
+  (`PROVE_MUTANTS`). It shows that tests notice broken code, not that they
+  cover every behavior.
+- The measurements are one tiny CLI app. Web and TUI builds follow the same
+  rules but were not measured.
+
+## Maintaining
+
+Everything from `## Engine` to the end of the file must be identical in both
+`SKILL.md` files. `sh test.sh` checks that, and exercises the embedded
+`prove` script.
