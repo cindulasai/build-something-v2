@@ -129,6 +129,10 @@ printf '### US-9 — Budget\nF: F9 · Files: app/bud.py\nMutate: no\n- [ ] 9.1 x
 out=$(PROVE_BASE=all sh prove mutants US-9); rc=$?
 check "mutation: 'Mutate: no' without a reason is refused" "[ $rc -eq 2 ]"
 rm -f app/bud.py app/test_bud.sh
+printf 'msg = "volume and pan"\nok = a and b\n' > app/q.py
+printf '### US-9 — Quoted\nF: F9 · Files: app/q.py\n- [ ] 9.1 x\n' > stories/v9.md
+check "mutation: words inside a string literal are not mutated" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'of 1 candidates'"
+rm -f app/q.py
 rm -f NOTE.txt stories/v9.md app/blob.bin; git checkout -q app/sc.sh
 printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
 

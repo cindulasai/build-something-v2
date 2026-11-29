@@ -194,4 +194,5 @@ smaller:
 - **`Mutate: no — <reason>`** under a story's `F:` line skips mutation for a
   story with nothing a test can watch break (look, CSS, copy, docs); the skip
   and its reason are recorded as evidence.
-- `if __name__ == "__main__":` guards are no longer mutated.
+- `if __name__ == "__main__":` guards and operators inside string literals
+  (wording such as "volume and pan") are no longer mutated.
