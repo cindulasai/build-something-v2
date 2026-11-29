@@ -175,6 +175,11 @@ Everything from `## Engine` to the end of the file must be identical in both
 `SKILL.md` files. `sh test.sh` checks that, and exercises the embedded
 `prove` script.
 
+## What changed in v2.3
+
+- **One mutant per operator.** Every operator on a line is its own mutation candidate (before, only the first one found was tried).
+- **An excuse names its operator.** A `mutants.skip` line reads `<file> | <line> | "&&" -> "||": <reason>` and excuses that mutant only. An older excuse that names no operator still covers just the line's first operator, the one it was written for. Why: in a real build, a line excused for one harmless change hid a different change on the same line that silenced every held note. An independent reviewer found it, not the tests.
+
 ## What changed in v2.2
 
 Measured on that same build (99 story closes): mutation took 60–90% of each

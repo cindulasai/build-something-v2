@@ -133,6 +133,15 @@ printf 'msg = "volume and pan"\nok = a and b\n' > app/q.py
 printf '### US-9 — Quoted\nF: F9 · Files: app/q.py\n- [ ] 9.1 x\n' > stories/v9.md
 check "mutation: words inside a string literal are not mutated" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'of 1 candidates'"
 rm -f app/q.py
+printf 'if a && (b || c):\n    pass\n' > app/two.py
+printf '### US-9 — Two\nF: F9 · Files: app/two.py\n- [ ] 9.1 x\n' > stories/v9.md
+check "mutation: every operator on a line is its own mutant" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'of 2 candidates'"
+printf 'app/two.py | if a && (b || c): | "&&" -> "||": the guard is redundant here\n' > mutants.skip
+out=$(PROVE_BASE=all sh prove mutants US-9)
+check "mutation: an excuse naming its operator covers only that one" "echo '$out' | grep -q 'of 1 candidates' && echo '$out' | grep -q 'SURVIVED app/two.py:1  \" || \"'"
+printf 'app/two.py | if a && (b || c): | legacy reason\n' > mutants.skip
+check "mutation: a legacy excuse covers only the line's first operator" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'SURVIVED app/two.py:1  \" || \"'"
+rm -f app/two.py mutants.skip
 rm -f NOTE.txt stories/v9.md app/blob.bin; git checkout -q app/sc.sh
 printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
 
