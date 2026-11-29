@@ -81,6 +81,31 @@ sh prove mutants US-2 >/dev/null; rc=$?
 check "mutation: refuses to run on a red gate" "[ $rc -eq 2 ]"
 printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
 
+# mutation scope and environment (v2.1)
+printf 'a=$1\nb=$2\necho $(( a + 1 ))\n' > app/sc.sh; git add app/sc.sh && git commit -qm 'base: sc'
+printf 'echo $(( a - b ))\n' >> app/sc.sh
+printf 'blob \000 x + y\n' > app/blob.bin
+printf '### US-9 — Scope\nF: F9 · Files: app/sc.sh, app/blob.bin\n- [ ] 9.1 x\n' > stories/v9.md
+printf 'true\n' > app/check.sh
+out=$(sh prove mutants US-9)
+check "mutation: only the lines the story changed" "echo '$out' | grep -q 'SURVIVED app/sc.sh:4' && echo '$out' | grep -q 'of 1 candidates' && echo '$out' | grep -q 'lines changed since'"
+out=$(PROVE_BASE=all sh prove mutants US-9)
+check "mutation: PROVE_BASE=all mutates whole files" "echo '$out' | grep -q 'of 2 candidates' && echo '$out' | grep -q 'whole files'"
+check "mutation: binary files are skipped" "! echo '$out' | grep -q blob.bin"
+printf 'app/sc.sh | * | data table\n' > mutants.skip
+check "mutation: '<file> | * |' excuses a whole file" "PROVE_BASE=all sh prove mutants US-9 | grep -q '0 candidates'"
+rm mutants.skip
+out=$(PROVE_MIN_FREE_MB=999999999 sh prove mutants US-9); rc=$?
+check "mutation: low disk is an ENVIRONMENT error (exit 3), not red" "[ $rc -eq 3 ] && echo '$out' | grep -q ENVIRONMENT"
+printf '[ -f "%s/flaky" ] || { touch "%s/flaky"; exit 1; }\n' "$t" "$t" > app/check.sh
+out=$(sh prove mutants US-9); rc=$?
+check "mutation: a gate that fails then passes is FLAKY" "[ $rc -eq 2 ] && echo '$out' | grep -q FLAKY"
+printf 'gate\n' > NOTE.txt; printf '[ -f ../NOTE.txt ]\n' > app/check.sh
+check "mutation: red copy names what lives outside app/" "sh prove mutants US-9 | grep -q 'outside app/'"
+check "mutation: PROVE_COPY brings files beside app/" "PROVE_COPY=NOTE.txt sh prove mutants US-9 | grep -q 'SURVIVED app/sc.sh:4'"
+rm -f NOTE.txt stories/v9.md app/blob.bin; git checkout -q app/sc.sh
+printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
+
 # close: one command proves, ticks, updates board, commits
 printf '# Board\n| ID | Story | Inc | Status | Tries |\n|----|----|----|----|----|\n| US-1 | Skeleton | 1 | todo | 0 |\n| US-2 | Add | 1 | todo | 0 |\n' > BOARD.md
 check "close refuses when no test carries the criterion ID" "! sh prove close US-2"

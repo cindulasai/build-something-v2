@@ -46,6 +46,35 @@ script cannot: checks that each test asserts the right thing, uses the product
 like a person, and makes a handful of hostile probes. It reports everything in
 one pass, and the follow-up is a recheck of those findings only.
 
+## What changed in v2.1
+
+Lessons from a long real build (firmware plus a web app, 50+ stories, mutation
+on every close), where most wall-clock time went to `prove close`:
+
+- **Mutation tests only the lines a story changed** — against the merge-base
+  with the default branch, or against `HEAD` for uncommitted work. Old, already
+  proven code is no longer re-mutated by every story that touches its file.
+  `PROVE_BASE=all` brings back whole-file mutation.
+- **Environment problems are named, not reported as red tests.** A full disk
+  (checked before copying `app/`, and recognised in the logs) exits `3` with
+  `ENVIRONMENT`; a gate that fails and then passes on unmutated code is
+  `FLAKY`; a gate that is green in place but red in the copy is told it reads
+  something outside `app/` (list it in `PROVE_COPY`).
+- **Faster mutant runs:** `PROVE_MUTANT_GATE` reruns a narrower gate per
+  mutant (it can only add survivors, never pass a story falsely); `app/` is
+  copied as a copy-on-write clone where the disk supports it; build caches
+  marked with `CACHEDIR.TAG` (such as Rust's `target/`) are linked instead of
+  copied and rebuilt.
+- **Safer mutant runs:** each gate runs in its own process group, so a timeout
+  or Ctrl-C stops everything it started; files a mutant writes are capped at
+  1 GB, so an infinite loop cannot fill the disk.
+- **Less ceremony:** binary files in a story are skipped, `<file> | * | <reason>`
+  excuses a whole data file, and the skill says plainly when an equivalent
+  mutant should just be excused instead of tested.
+- **Portability:** the story-title parser no longer depends on GNU `sed`.
+
+`sh test.sh` covers each of these (43 checks).
+
 ## Measured
 
 One run per arm on Claude Sonnet 5.5, same two requests: build a CLI tip
@@ -129,9 +158,12 @@ builds/<slug>/
 - Tested on Claude Code with Sonnet 5.5 and Haiku 5.5. The Codex path is written
   to the documented tool names but has not been run there yet.
 - `prove` is a POSIX shell script. On Windows it needs Git Bash or WSL.
-- Mutation testing is line-level and samples up to 12 changes per story
-  (`PROVE_MUTANTS`). It shows that tests notice broken code, not that they
-  cover every behavior.
+- Mutation testing is line-level, limited to the lines a story changed, and
+  samples up to 12 changes per story (`PROVE_MUTANTS`). It shows that tests
+  notice broken code, not that they cover every behavior. Code a story did not
+  touch was proven by the story that wrote it.
+- The skill proves behavior, not taste: look and feel are `[~]` criteria and
+  cap a story at `done-self`.
 - The measurements are one tiny CLI app. Web and TUI builds follow the same
   rules but were not measured.
 
