@@ -73,7 +73,9 @@ on every close), where most wall-clock time went to `prove close`:
   mutant should just be excused instead of tested.
 - **Portability:** the story-title parser no longer depends on GNU `sed`.
 
-`sh test.sh` covers each of these (43 checks).
+- **Comments are not code:** an operator inside a trailing comment (`# a + b`, `// …`, `/* … */`) is never mutated.
+
+`sh test.sh` covers each of these (44 checks).
 
 ## Measured
 

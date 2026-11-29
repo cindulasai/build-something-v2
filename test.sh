@@ -103,6 +103,10 @@ check "mutation: a gate that fails then passes is FLAKY" "[ $rc -eq 2 ] && echo 
 printf 'gate\n' > NOTE.txt; printf '[ -f ../NOTE.txt ]\n' > app/check.sh
 check "mutation: red copy names what lives outside app/" "sh prove mutants US-9 | grep -q 'outside app/'"
 check "mutation: PROVE_COPY brings files beside app/" "PROVE_COPY=NOTE.txt sh prove mutants US-9 | grep -q 'SURVIVED app/sc.sh:4'"
+printf 'x=1  # a + b\ny=2 /* c - d */\nz=$(( x + y ))  // e * f\n' > app/cm.sh
+printf '### US-9 — Scope\nF: F9 · Files: app/cm.sh\n- [ ] 9.1 x\n' > stories/v9.md; printf 'true\n' > app/check.sh
+check "mutation: operators inside trailing comments are not mutated" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'of 1 candidates'"
+rm -f app/cm.sh
 rm -f NOTE.txt stories/v9.md app/blob.bin; git checkout -q app/sc.sh
 printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
 
