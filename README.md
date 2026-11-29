@@ -174,3 +174,24 @@ builds/<slug>/
 Everything from `## Engine` to the end of the file must be identical in both
 `SKILL.md` files. `sh test.sh` checks that, and exercises the embedded
 `prove` script.
+
+## What changed in v2.2
+
+Measured on that same build (99 story closes): mutation took 60–90% of each
+close, 267 survivors were excused as equivalent, and survivors led to new
+tests but almost never to a product fix. The real defects (missing code, spec
+drift, unhandled input) came from the hostile criteria and the Adversary,
+which mutation cannot see: it only edits code that exists. So mutation stays,
+smaller:
+
+- **At most 5 mutants per story** (was 12), logic operators (`==`, `&&`,
+  `or`, booleans) first, then comparisons, then arithmetic. `PROVE_MUTANTS`
+  still raises it.
+- **`{tests}` in `PROVE_MUTANT_GATE`** expands to the story's test files, so a
+  slow project can rerun only those per mutant (e.g.
+  `PROVE_MUTANT_GATE='pytest -q -x {tests}'`); the full gate still runs once
+  per close.
+- **`Mutate: no — <reason>`** under a story's `F:` line skips mutation for a
+  story with nothing a test can watch break (look, CSS, copy, docs); the skip
+  and its reason are recorded as evidence.
+- `if __name__ == "__main__":` guards are no longer mutated.

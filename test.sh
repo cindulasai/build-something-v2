@@ -110,6 +110,25 @@ printf 'x=1  # a + b\ny=2 /* c - d */\nz=$(( x + y ))  // e * f\n' > app/cm.sh
 printf '### US-9 — Scope\nF: F9 · Files: app/cm.sh\n- [ ] 9.1 x\n' > stories/v9.md; printf 'true\n' > app/check.sh
 check "mutation: operators inside trailing comments are not mutated" "PROVE_BASE=all sh prove mutants US-9 | grep -q 'of 1 candidates'"
 rm -f app/cm.sh
+# mutation budget (v2.2): at most 5, logic first; script guards skipped; {tests}; Mutate: no
+printf 'if __name__ == "__main__":\n    x = 1 + 2\n    y = 3 - 1\n    z = 4 * 2\n    w = a + b\n    v = c - d\n    u = e + f\nok = p == q\n' > app/bud.py
+printf '### US-9 — Budget\nF: F9 · Files: app/bud.py, app/test_bud.sh\n- [ ] 9.1 x\n' > stories/v9.md; printf 'true\n' > app/check.sh; printf 'true\n' > app/test_bud.sh
+out=$(PROVE_BASE=all sh prove mutants US-9)
+check "mutation: at most 5 mutants by default" "echo '$out' | grep -q '5 tried, 0 killed, 5 survived (of 7 candidates'"
+check "mutation: logic operators are tried first" "echo '$out' | head -1 | grep -q 'SURVIVED app/bud.py:8'"
+check "mutation: the __main__ guard is not mutated" "! echo '$out' | grep -q 'bud.py:1 '"
+out=$(PROVE_BASE=all PROVE_MUTANT_GATE='[ "{tests}" = test_bud.sh ] && exit 0 || exit 1' sh prove mutants US-9)
+check "mutation: {tests} in PROVE_MUTANT_GATE is the story's test files" "echo '$out' | grep -q '5 survived'"
+printf '### US-9 — Budget\nF: F9 · Files: app/bud.py\n- [ ] 9.1 x\n' > stories/v9.md
+out=$(PROVE_BASE=all PROVE_MUTANT_GATE='sh {tests}' sh prove mutants US-9); rc=$?
+check "mutation: {tests} with no test file in Files is refused" "[ $rc -eq 2 ] && echo '$out' | grep -q 'no test file'"
+printf '### US-9 — Budget\nF: F9 · Files: app/bud.py\nMutate: no — colours only\n- [ ] 9.1 x\n' > stories/v9.md
+out=$(PROVE_BASE=all sh prove mutants US-9); rc=$?
+check "mutation: 'Mutate: no — reason' skips and says why" "[ $rc -eq 0 ] && echo '$out' | grep -q 'skipped — US-9: colours only'"
+printf '### US-9 — Budget\nF: F9 · Files: app/bud.py\nMutate: no\n- [ ] 9.1 x\n' > stories/v9.md
+out=$(PROVE_BASE=all sh prove mutants US-9); rc=$?
+check "mutation: 'Mutate: no' without a reason is refused" "[ $rc -eq 2 ]"
+rm -f app/bud.py app/test_bud.sh
 rm -f NOTE.txt stories/v9.md app/blob.bin; git checkout -q app/sc.sh
 printf '[ "$(sh add.sh 2 3)" = 5 ]\n' > app/check.sh
 

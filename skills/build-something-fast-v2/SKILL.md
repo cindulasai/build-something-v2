@@ -127,7 +127,7 @@ builds/<slug>/     one git repo; slug = kebab-case product name (dir taken by a 
    | scenarios | Each Scenario replayed stepwise with assertions. |
    | property | Product has invariant (parts sum to total, save→load round-trip, idempotence) → assert over ≥ 1,000 generated inputs: property lib (Hypothesis, fast-check, proptest, Go fuzz) or seeded random loop. |
    | perf | Only if a number is promised → assert budget on fixture. |
-   | mutation | Always; built into `sh prove close`. No row. |
+   | mutation | Built into `sh prove close`: ≤ 5 mutants on the story's changed lines, logic operators first. Finds tests that miss code, rarely bugs: missing code, spec drift and unhandled input are found by the e2e / hostile criteria and the Adversary, so spend effort there. No row. |
 
    Hostile battery — goes into the first story accepting that input:
    - **Numbers:** empty, `0`, `-0`, negative, `1e5`, `1_000`, `0x10`, `NaN`, `inf`, 5,000-digit int, excess decimals, leading `+`, surrounding whitespace/newline, non-ASCII digits (`٣`), a word.
@@ -190,7 +190,7 @@ Statuses: `todo → proven → done | done-self | done-unverified`, or `blocked`
    - `FLAKY` or "red in a copy" (gate green in place) → make the gate deterministic, or list files beside `app/` it reads in `PROVE_COPY`;
    - `SURVIVED` mutants (code no test watches) → add killing tests. Equivalent mutant (no input can tell it apart: unreachable branch, value overwritten next line, wording inside a data string) → one line in `mutants.skip`, `<file> | <trimmed source line> | <reason>`; a pure data/vocabulary file → `<file> | * | <reason>`. Excuse in seconds; don't build tests for the unobservable.
 
-   Slow gate (minutes) → set `PROVE_MUTANT_GATE` to the layers that exercise this story's code: mutants rerun only that; a narrower gate can only add survivors, never pass a story falsely. Fix, rerun `close`. Never tick, set status, or commit a story by hand.
+   Gate over ~3 min → set `PROVE_MUTANT_GATE` before the first close, e.g. `'pytest -q -x {tests}'` (`{tests}` = the story's test Files, relative to `app/`), adding any C / unit runner the changed code needs: mutants rerun only that, the full gate still runs once per close; a narrower gate can only add survivors, never pass a story falsely. Story with nothing a test can watch break (look / CSS / copy / docs only) → line `Mutate: no — <reason>` under its `F:` line; close records the skip. Fix, rerun `close`. Never tick, set status, or commit a story by hand.
 
    Fix, rerun `close`. Never tick, set status, or commit a story by hand.
 
@@ -315,11 +315,13 @@ Extracted by §1.6. Do not read, retype, or edit.
 #   sh prove mutate <story>   flip operators/booleans on the lines the story changed in its non-test Files, one at
 #        a time, in a temp copy of app/, rerun the gate; a mutant the gate passes SURVIVED (no test watches it)
 #   sh prove audit            every tick <-> evidence <-> exit code; clean mutation run + own commit per closed story
-# env: PROVE_DIR (default evidence), PROVE_TAIL (12), PROVE_MUTANTS (12), PROVE_GATE ("sh check.sh"), PROVE_APP (app),
+# env: PROVE_DIR (default evidence), PROVE_TAIL (12), PROVE_MUTANTS (5; logic operators first, then comparisons, arithmetic), PROVE_GATE ("sh check.sh"), PROVE_APP (app),
 #   PROVE_BASE (changed-lines base: auto = merge-base with default branch, else HEAD; "all" = whole files),
-#   PROVE_MUTANT_GATE (faster gate for mutants; default PROVE_GATE), PROVE_COPY (paths beside app/ the gate reads),
+#   PROVE_MUTANT_GATE (faster gate for mutants; default PROVE_GATE; "{tests}" in it = the story's test Files, relative
+#   to app/), PROVE_COPY (paths beside app/ the gate reads),
 #   PROVE_MIN_FREE_MB (1024). Exit 3 = environment (disk), not a test failure.
 # mutants.skip line "<file> | <trimmed source line> | <reason>" excuses an equivalent mutant; "<file> | * | <reason>" a file
+# a story line "Mutate: no — <reason>" skips its mutation (look / copy / docs only: nothing a test can watch break)
 set -u
 root=$(cd "$(dirname "$0")" && pwd)
 cd "$root" || exit 2
@@ -448,10 +450,25 @@ fi
 
 if [ "${1:-}" = "mutants" ]; then
   story=${2:?usage: sh prove mutants <story>}
-  app=${PROVE_APP:-app}; gate=${PROVE_MUTANT_GATE:-${PROVE_GATE:-sh check.sh}}; max=${PROVE_MUTANTS:-12}
+  app=${PROVE_APP:-app}; gate=${PROVE_MUTANT_GATE:-${PROVE_GATE:-sh check.sh}}; max=${PROVE_MUTANTS:-5}
   files=$(awk -v S="$story" '
     /^### US-[0-9]+/ { on = ($2 == S) }
     on && /Files:/ { f = $0; sub(/.*Files:[ \t]*/, "", f); gsub(/,/, " ", f); print f }' stories/*.md)
+  why=$(awk -v S="$story" '
+    /^### US-[0-9]+/ { on = ($2 == S) }
+    on && /^Mutate: no/ { r = $0; sub(/^Mutate: no[ \t]*[—:-]*[ \t]*/, "", r); print "R" r; exit }' stories/*.md)
+  if [ -n "$why" ]; then
+    [ "$why" != R ] || { echo "MUTANTS: $story says 'Mutate: no' without a reason — add one (look / copy / docs only)"; exit 2; }
+    echo "MUTANTS: skipped — $story: ${why#R}"; exit 0
+  fi
+  tests=""; for f in $files; do                    # the story's test files, for "{tests}" in PROVE_MUTANT_GATE
+    case "$f" in "$app"/*) ;; *) continue ;; esac
+    case "$(printf '%s' "$f" | tr 'A-Z' 'a-z')" in *test*|*spec*) tests="$tests ${f#"$app"/}" ;; esac
+  done
+  case "$gate" in *"{tests}"*)
+    [ -n "$tests" ] || { echo "MUTANTS: PROVE_MUTANT_GATE names {tests} but the Files of $story list no test file"; exit 2; }
+    gate=$(printf '%s' "$gate" | awk -v T="${tests# }" '{ while ((k = index($0, "{tests}")) > 0) $0 = substr($0, 1, k - 1) T substr($0, k + 7); print }') ;;
+  esac
   work=$(mktemp -d); cands=$(mktemp); pid=; dog=
   trap 'kill -9 -- "-$pid" 2>/dev/null; kill "$dog" 2>/dev/null; rm -rf "$work" "$cands"' EXIT
   trap 'exit 130' INT TERM HUP
@@ -484,6 +501,7 @@ if [ "${1:-}" = "mutants" ]; then
         add(" + ", " - "); add(" - ", " + "); add(" * ", " / ")
         add(" and ", " or "); add(" or ", " and "); add(" && ", " || "); add(" || ", " && ")
         add("True", "False"); add("False", "True"); add("true", "false"); add("false", "true")
+        for (j = 1; j <= m; j++) rank[j] = (from[j] ~ /[<>]/) ? 2 : (from[j] ~ /^ [-+*] $/) ? 3 : 1   # logic first: where bugs hide
         while ((getline l < SKIP) > 0) { k = split(l, p, " \\| "); if (k >= 2) skip[p[1] SUBSEP p[2]] = 1 }
         if ((F SUBSEP "*") in skip) exit                            # "<file> | * | <reason>" excuses the whole file
         while ((getline l < LINES) > 0) changed[l + 0] = 1
@@ -492,11 +510,13 @@ if [ "${1:-}" = "mutants" ]; then
       {
         t = $0; gsub(/^[ \t]+|[ \t]+$/, "", t)
         if (t == "" || t ~ /^(#|\/\/|\/\*|\*|--|import |from |use |package |require|"""|<!--)/) next
+        if (t ~ /__name__ ==/) next                                  # (the script guard: no test imports it as main)
         if ((F SUBSEP t) in skip) next
         code = $0; sub(/[ \t]+(\/\/|#|\/\*).*$/, "", code)            # (a trailing comment is not code)
-        for (j = 1; j <= m; j++) { k = index($0, from[j]); if (k > 0 && k + length(from[j]) <= length(code) + 1) { printf "%s\t%d\t%s\t%s\n", F, NR, from[j], to[j]; break } }
+        for (j = 1; j <= m; j++) { k = index($0, from[j]); if (k > 0 && k + length(from[j]) <= length(code) + 1) { printf "%d\t%s\t%d\t%s\t%s\n", rank[j], F, NR, from[j], to[j]; break } }
       }' "$f" >> "$cands"
   done
+  tab=$(printf '\t'); sort -s -t "$tab" -k1,1n "$cands" | cut -f2- > "$cands.r" && mv "$cands.r" "$cands"
   scope="lines changed since $(git rev-parse --short "$base" 2>/dev/null || echo "$base")"; [ "$base" = all ] && scope="whole files"
   total=$(wc -l < "$cands" | tr -d ' ')
   if [ "$total" -eq 0 ]; then echo "MUTANTS: 0 candidates in $story's non-test files ($scope) — nothing to mutate"; exit 0; fi
@@ -528,10 +548,10 @@ if [ "${1:-}" = "mutants" ]; then
     echo "MUTANTS: the gate is red in a copy of $app/ (green in place?) — it depends on something outside $app/: an absolute path, a file beside it (PROVE_COPY), or a slow test (timeout)"; exit 2
   fi
   limit=$(( ( $(date +%s) - start ) * 3 + 20 ))
-  step=$(( (total + max - 1) / max )); tried=0; killed=0; i=0; tab=$(printf '\t')
+  tried=0; killed=0
   : > "$work/survivors"
   while IFS="$tab" read -r f line from to; do
-    i=$((i + 1)); [ $(( (i - 1) % step )) -eq 0 ] || continue
+    [ "$tried" -lt "$max" ] || break
     rel=${f#"$app"/}; tried=$((tried + 1))
     awk -v L="$line" -v A="$from" -v B="$to" 'NR == L { k = index($0, A); $0 = substr($0, 1, k - 1) B substr($0, k + length(A)) } { print }' "$f" > "$work/app/$rel"
     run_gate > /dev/null 2>&1 < /dev/null &
