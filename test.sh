@@ -60,6 +60,9 @@ board done; printf '### US-1 — Skeleton\nF: F1 · Files: app/other.sh\n- [x] 1
 check "audit rejects a story whose commit holds none of its files" "! sh prove audit"
 board todo; story '- [ ] 1.1 prints hi'
 check "audit ignores open stories" "sh prove audit"
+printf '### US-9 — Lost\nF: F9 · Files: app/run.sh\n- [ ] 9.1 x\n' > stories/v2.md; printf '### US-10 — Later\nF: F9 · Files: app/run.sh\n- [ ] 10.1 x\n' > stories/v3.md
+check "audit names the file a story missing from the board is in" "sh prove audit | grep -q 'US-9: in stories/v2.md but missing'"
+rm -f stories/v2.md stories/v3.md
 
 # mutation: a gate that really checks the arithmetic kills the mutant; a vacuous one lets it survive
 cat > app/add.sh <<'X'
