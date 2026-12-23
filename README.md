@@ -1,5 +1,7 @@
 # build-something v2
 
+Free, open-source hobby project. No affiliation.
+
 Same promise as v1 — nothing is `done` until it is proven — with the proving moved
 from the model to scripts, and one spec that grows with the app instead of being
 rewritten for every enhancement.
